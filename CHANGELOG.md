@@ -22,7 +22,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- `SmsReceived` was never sent on many phones: Android was not allowed to deliver to the plugin. Now only Android can.
+- `SmsReceived` was never sent, tested on Android 15: Android was not allowed to deliver to the plugin. Now only Android can.
 - `limit` and `since` were ignored when they arrived as another number type.
 - On iOS, reading messages failed instead of returning none.
 - Error messages ended in a stray `}`.
