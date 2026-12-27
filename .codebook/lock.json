@@ -1,0 +1,18 @@
+{
+  "from-phone-to-php": {
+    "src/Events/SmsReceived.php": {
+      "hash": "5a95b3090b209943",
+      "code": "<?php\n\ndeclare(strict_types=1);\n\nnamespace Atendwa\\SmsReader\\Events;\n\nreadonly class SmsReceived\n{\n    public function __construct(\n        public string $sender,\n        public string $body,\n        public int $timestamp,\n        public string $id,\n    ) {}\n}"
+    },
+    "src/SmsReader.php#SmsReader.ask": {
+      "hash": "b90b8f514820aeba",
+      "code": "    /**\n     * @param  array<string, mixed>  $options\n     *\n     * @return array<array-key, mixed>\n     *\n     * @throws RuntimeException\n     */\n    private function ask(string $method, array $options = []): array\n    {\n        $response = $this->callBridge($method, (string) json_encode((object) $options));\n\n        throw_if(\n            ! is_string($response) || $response === '',\n            RuntimeException::class,\n            \"{$method} not found in bridge registry. Was the plugin registered and the app rebuilt?\",\n        );\n\n        $answer = json_decode($response, associative: true);\n\n        throw_if(! is_array($answer), RuntimeException::class, \"{$method} returned invalid JSON.\");\n\n        throw_if(($answer['status'] ?? null) === 'error', RuntimeException::class, $this->describe($answer));\n\n        return $answer;\n    }"
+    }
+  },
+  "what-it-is": {
+    "src/SmsReader.php#SmsReader.isOnDevice": {
+      "hash": "46157f93d1cd8ba2",
+      "code": "    protected function isOnDevice(): bool\n    {\n        return function_exists('nativephp_call') && (new ReflectionFunction('nativephp_call'))->isInternal();\n    }"
+    }
+  }
+}

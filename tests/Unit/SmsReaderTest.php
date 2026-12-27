@@ -1,192 +1,106 @@
 <?php
 
+declare(strict_types=1);
+
+use Atendwa\SmsReader\Facades\SmsReader as Facade;
 use Atendwa\SmsReader\SmsReader;
+use Atendwa\SmsReader\Tests\FakePhone;
 
-// ─────────────────────────────────────────────────────────────────────────────
-//  getMessages() — non-runtime (web / artisan / CI)
-// ─────────────────────────────────────────────────────────────────────────────
-
-it('returns an empty array when not running on device', function () {
-    // nativephp_call() does not exist in a plain PHP test environment,
-    // so getMessages() should return [] silently without throwing.
+it('returns nothing and does not fail away from a phone', function (): void {
     $reader = new SmsReader;
+    $reader->requestPermission();
 
-    expect($reader->getMessages())->toBe([])
-        ->and($reader->getMessages(['sender' => 'MPESA', 'limit' => 10]))->toBe([]);
+    expect($reader->isAvailable())->toBeFalse()
+        ->and($reader->hasPermission())->toBeFalse()
+        ->and($reader->getMessages(['sender' => 'MPESA']))->toBe([])
+        ->and($reader->getMessagesForSenders(['MPESA']))->toBe([])
+        ->and($reader->listSenders())->toBe([])
+        ->and($reader->getRawResponse())->toContain('nativephp_call() does not exist');
 });
 
-// ─────────────────────────────────────────────────────────────────────────────
-//  getMessages() — bridge error cases (simulated on-device)
-// ─────────────────────────────────────────────────────────────────────────────
-
-it('throws when bridge returns null (function not in registry)', function () {
-    fakeReader(null)->getMessages(['sender' => 'MPESA']);
-})->throws(RuntimeException::class, 'not found in bridge registry');
-
-it('throws when bridge returns false', function () {
-    fakeReader(false)->getMessages();
-})->throws(RuntimeException::class, 'not found in bridge registry');
-
-it('throws when bridge returns an empty string', function () {
-    fakeReader('')->getMessages();
-})->throws(RuntimeException::class, 'not found in bridge registry');
-
-it('throws when bridge returns invalid JSON', function () {
-    fakeReader('not-valid-json')->getMessages();
-})->throws(RuntimeException::class, 'invalid JSON');
-
-it('throws when bridge returns a PERMISSION_REQUIRED error payload', function () {
-    $payload = '{"status":"error","code":"PERMISSION_REQUIRED","message":"READ_SMS permission has not been granted"}';
-    fakeReader($payload)->getMessages();
-})->throws(RuntimeException::class, 'PERMISSION_REQUIRED');
-
-it('throws when bridge returns a PERMISSION_DENIED error payload', function () {
-    $payload = '{"status":"error","code":"PERMISSION_DENIED","message":"Permission was denied by the user"}';
-    fakeReader($payload)->getMessages();
-})->throws(RuntimeException::class, 'PERMISSION_DENIED');
-
-it('throws when bridge returns an error payload with unknown code', function () {
-    fakeReader('{"status":"error"}')->getMessages();
-})->throws(RuntimeException::class, 'UNKNOWN_ERROR');
-
-it('throws when bridge returns JSON without a messages key', function () {
-    fakeReader('{"data":{"messages":[]}}')->getMessages();
-})->throws(RuntimeException::class, 'unexpected structure');
-
-it('throws when messages value is not an array', function () {
-    fakeReader('{"messages":"not-an-array"}')->getMessages();
-})->throws(RuntimeException::class, 'unexpected structure');
-
-// ─────────────────────────────────────────────────────────────────────────────
-//  getMessages() — happy path
-// ─────────────────────────────────────────────────────────────────────────────
-
-it('returns the messages array on a valid bridge response', function () {
-    $payload = '{"messages":[{"id":"ABC_1000","sender":"MPESA","body":"Confirmed. Ksh500","timestamp":1000}]}';
-
-    $messages = fakeReader($payload)->getMessages(['sender' => 'MPESA']);
-
-    expect($messages)->toHaveCount(1)
-        ->and($messages[0]['id'])->toBe('ABC_1000')
-        ->and($messages[0]['sender'])->toBe('MPESA')
-        ->and($messages[0]['body'])->toBe('Confirmed. Ksh500')
-        ->and($messages[0]['timestamp'])->toBe(1000);
+it('answers through the facade', function (): void {
+    expect(Facade::getFacadeRoot())->toBeInstanceOf(SmsReader::class)->and(Facade::getMessages())->toBe([]);
 });
 
-it('returns an empty array when the bridge reports zero messages', function () {
-    expect(fakeReader('{"messages":[]}')->getMessages())->toBe([]);
+it('returns the messages of the phone and sends the options along', function (): void {
+    $message = ['id' => '7', 'sender' => 'MPESA', 'body' => 'Confirmed.', 'timestamp' => 1000];
+    $phone = FakePhone::answering(json_encode(['messages' => [$message]]));
+
+    expect($phone->getMessages(['sender' => 'MPESA', 'limit' => 5]))->toBe([$message])
+        ->and($phone->calls)->toBe([['method' => 'SmsReader.GetMessages', 'options' => ['sender' => 'MPESA', 'limit' => 5]]]);
 });
 
-it('returns all messages when the bridge returns multiple', function () {
-    $payload = json_encode(['messages' => [
-        ['id' => 'A', 'sender' => 'MPESA', 'body' => 'First', 'timestamp' => 1000],
-        ['id' => 'B', 'sender' => 'MPESA', 'body' => 'Second', 'timestamp' => 2000],
-        ['id' => 'C', 'sender' => 'MPESA', 'body' => 'Third', 'timestamp' => 3000],
-    ]]);
+it('merges the messages of several senders, the newest first', function (): void {
+    $times = ['MPESA' => 1000, 'airtelmoney' => 3000, 'EQUITY' => 2000];
 
-    expect(fakeReader($payload)->getMessages())->toHaveCount(3);
-});
+    $phone = new FakePhone(function (array $options) use ($times): string {
+        $sender = is_string($options['sender'] ?? null) ? $options['sender'] : '';
 
-// ─────────────────────────────────────────────────────────────────────────────
-//  getRawResponse() — non-runtime
-// ─────────────────────────────────────────────────────────────────────────────
-
-it('returns a descriptive string when not on device', function () {
-    expect((new SmsReader)->getRawResponse())
-        ->toContain('nativephp_call() does not exist');
-});
-
-// ─────────────────────────────────────────────────────────────────────────────
-//  getRawResponse() — simulated on-device
-// ─────────────────────────────────────────────────────────────────────────────
-
-it('returns the raw bridge string without any processing', function () {
-    $raw = '{"messages":[{"id":"X","sender":"MPESA","body":"Raw test","timestamp":1000}]}';
-
-    expect(fakeReader($raw)->getRawResponse(['sender' => 'MPESA', 'limit' => 1]))->toBe($raw);
-});
-
-it('returns null from bridge as null', function () {
-    expect(fakeReader(null)->getRawResponse())->toBeNull();
-});
-
-it('returns a malformed string without throwing', function () {
-    expect(fakeReader('not-json')->getRawResponse())->toBe('not-json');
-});
-
-// ─────────────────────────────────────────────────────────────────────────────
-//  getMessagesForSenders()
-// ─────────────────────────────────────────────────────────────────────────────
-
-it('merges messages from multiple senders', function () {
-    $responses = [
-        'MPESA'       => ['messages' => [['id' => 'M1', 'sender' => 'MPESA', 'body' => 'MPESA msg', 'timestamp' => 1000]]],
-        'airtelmoney' => ['messages' => [['id' => 'A1', 'sender' => 'airtelmoney', 'body' => 'Airtel msg', 'timestamp' => 2000]]],
-    ];
-
-    $reader = fakeReaderWith(function (string $method, string $payload) use ($responses) {
-        $options = json_decode($payload, true);
-
-        return json_encode($responses[$options['sender']] ?? ['messages' => []]);
+        return (string) json_encode(['messages' => [['id' => $sender, 'sender' => $sender, 'body' => '', 'timestamp' => $times[$sender] ?? 0]]]);
     });
 
-    $messages = $reader->getMessagesForSenders(['MPESA', 'airtelmoney']);
-
-    expect($messages)->toHaveCount(2);
+    expect(array_column($phone->getMessagesForSenders(array_keys($times)), 'sender'))->toBe(['airtelmoney', 'EQUITY', 'MPESA']);
 });
 
-it('sorts merged messages by timestamp descending', function () {
-    $responses = [
-        'MPESA'       => ['messages' => [['id' => 'M1', 'sender' => 'MPESA', 'body' => '', 'timestamp' => 1000]]],
-        'airtelmoney' => ['messages' => [['id' => 'A1', 'sender' => 'airtelmoney', 'body' => '', 'timestamp' => 3000]]],
-        'EQUITY'      => ['messages' => [['id' => 'E1', 'sender' => 'EQUITY', 'body' => '', 'timestamp' => 2000]]],
-    ];
+it('asks each sender with the limit, and with the time only when there is one', function (): void {
+    $phone = FakePhone::answering('{"messages":[]}');
 
-    $reader = fakeReaderWith(function (string $method, string $payload) use ($responses) {
-        $options = json_decode($payload, true);
+    $phone->getMessagesForSenders(['MPESA'], sinceMs: 1_000_000, limitEach: 5);
+    $phone->getMessagesForSenders(['EQUITY']);
 
-        return json_encode($responses[$options['sender']] ?? ['messages' => []]);
-    });
-
-    $messages = $reader->getMessagesForSenders(['MPESA', 'airtelmoney', 'EQUITY']);
-
-    expect($messages[0]['sender'])->toBe('airtelmoney') // timestamp 3000
-        ->and($messages[1]['sender'])->toBe('EQUITY')   // timestamp 2000
-        ->and($messages[2]['sender'])->toBe('MPESA');   // timestamp 1000
+    expect(array_column($phone->calls, 'options'))->toBe([
+        ['sender' => 'MPESA', 'limit' => 5, 'since' => 1_000_000],
+        ['sender' => 'EQUITY', 'limit' => 500],
+    ]);
 });
 
-it('passes sinceMs and limitEach to each sender query', function () {
-    $captured = [];
+it('lists the senders', function (): void {
+    $sender = ['address' => 'MPESA', 'count' => 12, 'latest' => 5000];
+    $phone = FakePhone::answering(json_encode(['senders' => [$sender]]));
 
-    $reader = fakeReaderWith(function (string $method, string $payload) use (&$captured) {
-        $captured[] = json_decode($payload, true);
-
-        return '{"messages":[]}';
-    });
-
-    $reader->getMessagesForSenders(['MPESA', 'airtelmoney'], sinceMs: 1_000_000, limitEach: 5);
-
-    expect($captured[0])->toMatchArray(['sender' => 'MPESA', 'limit' => 5, 'since' => 1_000_000])
-        ->and($captured[1])->toMatchArray(['sender' => 'airtelmoney', 'limit' => 5, 'since' => 1_000_000]);
+    expect($phone->listSenders())->toBe([$sender])->and(array_column($phone->calls, 'method'))->toBe(['SmsReader.ListSenders']);
 });
 
-it('omits since from the query when sinceMs is null', function () {
-    $captured = [];
+it('knows whether it may read', function (string $answer, bool $isAllowed): void {
+    expect(FakePhone::answering($answer)->hasPermission())->toBe($isAllowed);
+})->with([
+    'granted' => ['{"granted":true}', true],
+    'refused' => ['{"granted":false}', false],
+    'no answer in it' => ['{}', false],
+]);
 
-    $reader = fakeReaderWith(function (string $method, string $payload) use (&$captured) {
-        $captured[] = json_decode($payload, true);
+it('asks for permission', function (): void {
+    $phone = FakePhone::answering('{"requested":true}');
+    $phone->requestPermission();
 
-        return '{"messages":[]}';
-    });
-
-    $reader->getMessagesForSenders(['MPESA'], sinceMs: null, limitEach: 10);
-
-    expect($captured[0])->not->toHaveKey('since')
-        ->and($captured[0]['limit'])->toBe(10);
+    expect(array_column($phone->calls, 'method'))->toBe(['SmsReader.RequestPermission']);
 });
 
-it('returns an empty array when all senders have no messages', function () {
-    expect(
-        fakeReader('{"messages":[]}')->getMessagesForSenders(['MPESA', 'airtelmoney'])
-    )->toBe([]);
+it('says what went wrong', function (mixed $response, string $message): void {
+    expect(fn (): array => FakePhone::answering($response)->getMessages())->toThrow(RuntimeException::class, $message);
+})->with([
+    'the plugin is not built in' => [null, 'SmsReader.GetMessages not found in bridge registry'],
+    'an empty answer' => ['', 'not found in bridge registry'],
+    'no JSON' => ['not-json', 'invalid JSON'],
+    'no messages' => ['{"data":[]}', 'unexpected structure'],
+    'messages that are no list' => ['{"messages":"none"}', 'unexpected structure'],
+    'an error without details' => ['{"status":"error"}', '[UNKNOWN_ERROR]: Unknown bridge error'],
+]);
+
+it('gives the error of the phone word for word', function (): void {
+    $phone = FakePhone::answering('{"status":"error","code":"PERMISSION_DENIED","message":"Refused"}');
+
+    expect(fn (): array => $phone->getMessages())->toThrow(new RuntimeException('SmsReader bridge error [PERMISSION_DENIED]: Refused'));
 });
+
+it('keeps what the phone sent out of the error', function (): void {
+    expect(fn (): array => FakePhone::answering('Your code is 4821')->getMessages())
+        ->toThrow(fn (RuntimeException $error) => expect($error->getMessage())->not->toContain('4821'));
+});
+
+it('returns the raw answer untouched', function (mixed $response, ?string $raw): void {
+    expect(FakePhone::answering($response)->getRawResponse())->toBe($raw);
+})->with([
+    'text' => ['not-json', 'not-json'],
+    'nothing' => [null, null],
+]);
