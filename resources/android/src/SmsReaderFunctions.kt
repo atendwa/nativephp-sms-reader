@@ -31,6 +31,63 @@ object SmsReaderFunctions {
 
     private const val TAG = "SmsReaderFunctions"
 
+    private fun granted(context: Context) = ContextCompat.checkSelfPermission(
+        context,
+        Manifest.permission.READ_SMS,
+    ) == PackageManager.PERMISSION_GRANTED
+
+    class HasPermission(private val activity: Context) : BridgeFunction {
+        override fun execute(parameters: Map<String, Any>): Map<String, Any> =
+            BridgeResponse.success(mapOf("granted" to granted(activity)))
+    }
+
+    class RequestPermission(private val activity: FragmentActivity) : BridgeFunction {
+        override fun execute(parameters: Map<String, Any>): Map<String, Any> {
+            activity.runOnUiThread {
+                ActivityCompat.requestPermissions(
+                    activity,
+                    arrayOf(Manifest.permission.READ_SMS, Manifest.permission.RECEIVE_SMS),
+                    1001,
+                )
+            }
+            return BridgeResponse.success(mapOf("requested" to true))
+        }
+    }
+
+    /** Only senders whose address contains a letter, so personal numbers never reach PHP. */
+    class ListSenders(private val activity: FragmentActivity) : BridgeFunction {
+        override fun execute(parameters: Map<String, Any>): Map<String, Any> {
+            if (!granted(activity)) {
+                throw BridgeError.PermissionDenied("READ_SMS permission has not been granted.")
+            }
+
+            val counts = linkedMapOf<String, Int>()
+            val latest = mutableMapOf<String, Long>()
+            activity.contentResolver.query(
+                Uri.parse("content://sms/inbox"),
+                arrayOf("address", "date"),
+                null,
+                null,
+                "date DESC",
+            )?.use { c ->
+                while (c.moveToNext()) {
+                    val address = c.getString(0) ?: continue
+                    if (address.none { it.isLetter() }) continue
+                    counts[address] = (counts[address] ?: 0) + 1
+                    latest.putIfAbsent(address, c.getLong(1))
+                }
+            }
+
+            return BridgeResponse.success(
+                mapOf(
+                    "senders" to counts.map { (address, count) ->
+                        mapOf("address" to address, "count" to count, "latest" to (latest[address] ?: 0L))
+                    },
+                ),
+            )
+        }
+    }
+
     class GetMessages(private val activity: FragmentActivity) : BridgeFunction {
 
         override fun execute(parameters: Map<String, Any>): Map<String, Any> {
@@ -61,22 +118,11 @@ object SmsReaderFunctions {
                 )
             }
 
-            Log.d(TAG, "READ_SMS granted — querying inbox, params=$parameters")
 
-            // JSON numbers deserialise as Double — coerce safely
             val sender = parameters["sender"] as? String
-            val limit = when (val v = parameters["limit"]) {
-                is Double -> v.toInt()
-                is Int    -> v
-                else      -> 500
-            }
-            val since = when (val v = parameters["since"]) {
-                is Double -> v.toLong()
-                is Long   -> v
-                else      -> 0L
-            }
+            val limit = (parameters["limit"] as? Number)?.toInt() ?: 500
+            val since = (parameters["since"] as? Number)?.toLong() ?: 0L
 
-            Log.d(TAG, "Querying inbox: sender=$sender, limit=$limit, sinceMs=$since")
 
             return try {
                 val messages = queryInbox(context, sender, limit, since)
@@ -118,14 +164,13 @@ object SmsReaderFunctions {
             val selection     = clauses.joinToString(" AND ").ifEmpty { null }
             val selectionArgs = args.toTypedArray().takeIf { it.isNotEmpty() }
 
-            Log.d(TAG, "ContentResolver query: uri=$uri, selection=$selection, args=${selectionArgs?.toList()}")
 
             val cursor: Cursor? = context.contentResolver.query(
                 uri,
                 arrayOf("_id", "address", "body", "date"),
                 selection,
                 selectionArgs,
-                "date DESC LIMIT $limit",
+                "date DESC",
             )
 
             if (cursor == null) {
@@ -133,13 +178,12 @@ object SmsReaderFunctions {
             }
 
             cursor?.use { c ->
-                Log.d(TAG, "Cursor has ${c.count} rows")
                 val iId      = c.getColumnIndexOrThrow("_id")
                 val iAddress = c.getColumnIndexOrThrow("address")
                 val iBody    = c.getColumnIndexOrThrow("body")
                 val iDate    = c.getColumnIndexOrThrow("date")
 
-                while (c.moveToNext()) {
+                while (results.size < limit && c.moveToNext()) {
                     results.add(mapOf(
                         "id"        to (c.getString(iId)      ?: ""),
                         "sender"    to (c.getString(iAddress)  ?: ""),

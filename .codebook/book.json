@@ -1,0 +1,15 @@
+{
+  "title": "SMS reader",
+  "slug": "nativephp-sms-reader",
+  "mode": "documentation",
+  "type": "package",
+  "public": true,
+  "summary": "How a message gets from Android to PHP, and what to know before you change that.",
+  "color": "teal",
+  "source": ["src", "resources", "tests", "composer.json", "nativephp.json", "README.md"],
+  "reader_knows": ["laravel", "php"],
+  "parts": [
+    { "title": "Start here", "chapters": ["what-it-is", "from-phone-to-php"] },
+    { "title": "Before you change something", "chapters": ["traps", "releasing"] }
+  ]
+}

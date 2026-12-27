@@ -1,5 +1,5 @@
 /**
- * atendwa/sms-reader — JavaScript bridge
+ * atendwa/nativephp-sms-reader — JavaScript bridge
  *
  * Exposes the SmsReader plugin to Vue, React, Inertia, or vanilla JS apps.
  *
@@ -9,7 +9,7 @@
  *
  * Usage:
  *   import { getMessages, getMessagesForSenders, onSmsReceived, offSmsReceived } from
- *       './vendor/atendwa/sms-reader/resources/js/smsReader.js';
+ *       './vendor/atendwa/nativephp-sms-reader/resources/js/smsReader.js';
  *
  *   // Read inbox
  *   const messages = await getMessages({ sender: 'MPESA', limit: 50 });
@@ -57,6 +57,33 @@ async function bridgeCall(method, params = {}) {
 // ─────────────────────────────────────────────────────────────────────────────
 //  Public API
 // ─────────────────────────────────────────────────────────────────────────────
+
+/**
+ * Whether the app may read messages.
+ *
+ * @returns {Promise<boolean>}
+ */
+export async function hasPermission() {
+    return (await bridgeCall('SmsReader.HasPermission')).granted === true;
+}
+
+/**
+ * Show Android's question for permission. Ask hasPermission() again afterwards.
+ *
+ * @returns {Promise<void>}
+ */
+export async function requestPermission() {
+    await bridgeCall('SmsReader.RequestPermission');
+}
+
+/**
+ * List the senders that have a name instead of a number, the newest first.
+ *
+ * @returns {Promise<Array<{ address: string, count: number, latest: number }>>}
+ */
+export async function listSenders() {
+    return (await bridgeCall('SmsReader.ListSenders')).senders ?? [];
+}
 
 /**
  * Retrieve SMS messages from the device inbox.

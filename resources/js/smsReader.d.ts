@@ -1,5 +1,5 @@
 /**
- * atendwa/sms-reader — TypeScript definitions
+ * atendwa/nativephp-sms-reader — TypeScript definitions
  */
 
 export interface SmsMessage {
@@ -21,6 +21,22 @@ export interface GetMessagesOptions {
     /** Only return messages newer than this Unix timestamp in milliseconds */
     since?: number;
 }
+
+export interface SmsSender {
+    /** The name it writes under (e.g. "MPESA") */
+    address: string;
+    /** How many messages of it are in the inbox */
+    count: number;
+    /** When it last wrote, Unix timestamp in milliseconds */
+    latest: number;
+}
+
+export declare function hasPermission(): Promise<boolean>;
+
+export declare function requestPermission(): Promise<void>;
+
+/** Senders with a name instead of a number, the newest first. */
+export declare function listSenders(): Promise<SmsSender[]>;
 
 export type SmsReceivedCallback = (sms: SmsMessage) => void;
 
