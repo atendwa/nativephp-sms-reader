@@ -5,7 +5,25 @@
             "name": "SmsReader.GetMessages",
             "android": "com.atendwa.smsreader.SmsReaderFunctions.GetMessages",
             "ios": "SmsReaderFunctions.GetMessages",
-            "description": "Read SMS messages from the Android inbox. Accepts optional sender, limit, and since (ms timestamp) filters."
+            "description": "Read messages from the inbox, optionally of one sender, after a time, and up to a number."
+        },
+        {
+            "name": "SmsReader.ListSenders",
+            "android": "com.atendwa.smsreader.SmsReaderFunctions.ListSenders",
+            "ios": "SmsReaderFunctions.ListSenders",
+            "description": "List the senders with a name, such as companies, with how many messages each sent."
+        },
+        {
+            "name": "SmsReader.HasPermission",
+            "android": "com.atendwa.smsreader.SmsReaderFunctions.HasPermission",
+            "ios": "SmsReaderFunctions.HasPermission",
+            "description": "Check whether the app may read messages."
+        },
+        {
+            "name": "SmsReader.RequestPermission",
+            "android": "com.atendwa.smsreader.SmsReaderFunctions.RequestPermission",
+            "ios": "SmsReaderFunctions.RequestPermission",
+            "description": "Ask for permission to read and receive messages."
         }
     ],
     "events": [
@@ -20,12 +38,13 @@
         "receivers": [
             {
                 "name": "com.atendwa.smsreader.SmsReceiver",
-                "exported": false,
+                "exported": true,
                 "intent_filters": [
                     {
                         "action": "android.provider.Telephony.SMS_RECEIVED"
                     }
-                ]
+                ],
+                "permission": "android.permission.BROADCAST_SMS"
             }
         ]
     },

@@ -12,8 +12,8 @@ import org.json.JSONObject
  * Receives the android.provider.Telephony.SMS_RECEIVED broadcast and
  * dispatches a NativePHP event to the PHP/Livewire layer.
  *
- * Registered in nativephp.json under android.receivers with exported=false,
- * so only the Android OS (not other apps) can trigger it.
+ * Registered in nativephp.json as exported, because the phone service that sends
+ * this broadcast is another app to Android. BROADCAST_SMS keeps all others out.
  *
  * This receiver is intentionally generic — it dispatches every incoming
  * SMS without filtering. Filtering by sender is the application's job;
@@ -23,6 +23,9 @@ import org.json.JSONObject
  *   Carriers split long messages (~160 char limit) into multiple PDUs.
  *   We group PDUs by originating address and concatenate their bodies
  *   before dispatching, so your PHP code always sees the complete message.
+ *
+ * Only while the app runs: without MainActivity there is no PHP to tell. Read the
+ * inbox when the app opens to find what arrived in between.
  *
  * Requires android.permission.RECEIVE_SMS (declared in nativephp.json).
  */

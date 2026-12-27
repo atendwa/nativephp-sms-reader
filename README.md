@@ -1,240 +1,104 @@
 # atendwa/nativephp-sms-reader
 
-A [NativePHP Mobile](https://nativephp.com/docs/mobile) plugin for Laravel that lets your Android app read SMS messages from the device inbox and listen for incoming SMS in real time.
+[![PHP](https://img.shields.io/packagist/dependency-v/atendwa/nativephp-sms-reader/php?label=php&color=777BB4)](https://packagist.org/packages/atendwa/nativephp-sms-reader)
+[![Laravel](https://img.shields.io/packagist/dependency-v/atendwa/nativephp-sms-reader/illuminate%2Fsupport?label=laravel&color=FF2D20)](https://packagist.org/packages/atendwa/nativephp-sms-reader)
+[![NativePHP Mobile](https://img.shields.io/packagist/dependency-v/atendwa/nativephp-sms-reader/nativephp%2Fmobile?label=nativephp&color=00AAA6)](https://nativephp.com/docs/mobile)
+[![Release](https://img.shields.io/packagist/v/atendwa/nativephp-sms-reader?label=release&color=007EC6)](https://packagist.org/packages/atendwa/nativephp-sms-reader)
+[![License](https://img.shields.io/packagist/l/atendwa/nativephp-sms-reader?label=license&color=97CA00)](https://github.com/atendwa/nativephp-sms-reader/blob/develop/LICENSE.md)
+[![Tests](https://github.com/atendwa/nativephp-sms-reader/actions/workflows/tests.yml/badge.svg?branch=develop)](https://github.com/atendwa/nativephp-sms-reader/actions/workflows/tests.yml)
+[![Quality](https://github.com/atendwa/nativephp-sms-reader/actions/workflows/quality.yml/badge.svg?branch=develop)](https://github.com/atendwa/nativephp-sms-reader/actions/workflows/quality.yml)
 
----
+Reads SMS messages on Android in [NativePHP Mobile](https://nativephp.com/docs/mobile) apps, and tells your app when a new one arrives.
 
-## Introduction
-
-`atendwa/sms-reader` bridges the Android SMS `ContentProvider` and `BroadcastReceiver` into your Laravel application. It provides:
-
-- **`SmsReader::getMessages()`** — query the device inbox with optional sender, limit, and date filters.
-- **`SmsReader::getMessagesForSenders()`** — batch inbox queries across multiple senders.
-- **`SmsReceived` event** — fired in real time whenever a new SMS arrives on the device.
-
-The plugin only operates inside the NativePHP Android runtime. On the web, in Artisan, or on iOS it returns empty results rather than throwing, so your code runs safely in all environments.
-
----
+**Before you build on it:** Google Play allows `READ_SMS` and `RECEIVE_SMS` for few kinds of apps, and only after you fill in a declaration. Read
+[their rules](https://support.google.com/googleplay/android-developer/answer/10208820) first. Apps that you hand out yourself are not affected.
 
 ## Requirements
 
-| Requirement      | Version               |
-|------------------|-----------------------|
-| PHP              | 8.3+                  |
-| Laravel          | 11+                   |
-| NativePHP Mobile | 3.0+                  |
-| Android          | API 26+ (Android 8.0) |
-
----
+- PHP 8.3 or newer
+- Laravel 12.20 or newer, or 13
+- NativePHP Mobile 3.3 or newer, or 4
+- Android. On the web, in Artisan and on iOS, where no app may read SMS, every method returns an empty answer. Your code runs there too.
 
 ## Installation
 
-### 1. Add the package via Composer
-
 ```bash
 composer require atendwa/nativephp-sms-reader
-```
-
-### 2. Register the plugin with NativePHP
-
-NativePHP requires every plugin to be explicitly registered as a security measure — it prevents transitive Composer dependencies from silently bundling native code into your app.
-
-```bash
 php artisan native:plugin:register atendwa/nativephp-sms-reader
-```
-
-This adds the service provider to `app/Providers/NativeServiceProvider.php`:
-
-```php
-public function plugins(): array
-{
-    return [
-        \Atendwa\SmsReader\SmsReaderServiceProvider::class,
-    ];
-}
-```
-
-### 3. Rebuild the app
-
-Plugin changes require a full rebuild:
-
-```bash
 php artisan native:run android
 ```
 
----
+The second command adds the plugin to `app/Providers/NativeServiceProvider.php`. Native code only changes when the app is built again.
 
-## Verifying the Installation
-
-### Check the plugin is registered
-
-```bash
-php artisan native:plugin:list
-```
-
-You should see `atendwa/sms-reader` in the output.
-
-### Validate the plugin manifest
-
-```bash
-php artisan native:plugin:validate
-```
-
-### Test the bridge on-device
-
-Add a temporary debug button in a Livewire component to confirm the bridge is reachable:
+## Ask for permission
 
 ```php
 use Atendwa\SmsReader\Facades\SmsReader;
 
-public function debugSms(): void
-{
-    $raw = SmsReader::getRawResponse(['sender' => 'MPESA', 'limit' => 1]);
-    dd($raw); // inspect the raw JSON from the native bridge
+if (! SmsReader::hasPermission()) {
+    SmsReader::requestPermission();
 }
 ```
 
-If the bridge is working you will see a JSON string like:
+`requestPermission()` shows Android's question and returns at once, so ask `hasPermission()` again when the user is back. After two refusals Android
+stops showing the question, and only the phone's settings can change it.
 
-```json
-{"messages":[{"id":"123","sender":"MPESA","body":"...","timestamp":1234567890000}]}
-```
-
-If `nativephp_call()` does not exist (e.g. you are running on the web), the method returns a descriptive string rather than throwing.
-
----
-
-## Usage
-
-### Reading inbox messages
+## Read messages
 
 ```php
-use Atendwa\SmsReader\Facades\SmsReader;
-
-// All messages from MPESA in the last 30 days
-$sinceMs = now()->subDays(30)->timestamp * 1000;
-
 $messages = SmsReader::getMessages([
     'sender' => 'MPESA',
-    'limit'  => 500,
-    'since'  => $sinceMs,
+    'limit' => 500,
+    'since' => now()->subDays(30)->getTimestampMs(),
 ]);
-
-// Each message: ['id' => string, 'sender' => string, 'body' => string, 'timestamp' => int]
-foreach ($messages as $sms) {
-    echo $sms['body'];
-}
 ```
 
-Available options:
+Each message has `id`, `sender`, `body` and `timestamp`, the newest first. All options may be left out.
 
-| Option   | Type     | Description                                                             |
-|----------|----------|-------------------------------------------------------------------------|
-| `sender` | `string` | Filter by originating address (exact match)                             |
-| `limit`  | `int`    | Maximum number of messages to return (default 500)                      |
-| `since`  | `int`    | Only return messages newer than this Unix timestamp in **milliseconds** |
+| Option   | Meaning                                                  |
+|----------|----------------------------------------------------------|
+| `sender` | Only this sender, written exactly as on the phone        |
+| `limit`  | How many at most, 500 by default                         |
+| `since`  | Only messages after this time, in **milliseconds**       |
 
-### Reading from multiple senders
+Several senders at once, merged and with the newest first:
 
 ```php
-$messages = SmsReader::getMessagesForSenders(
-    senders:    ['MPESA', 'airtelmoney'],
-    sinceMs:    now()->subDays(90)->timestamp * 1000,
-    limitEach:  500,
-);
+SmsReader::getMessagesForSenders(['MPESA', 'airtelmoney'], sinceMs: $since, limitEach: 500);
 ```
 
-Results are merged and sorted by timestamp descending.
+To let the user choose, list who wrote. Only senders with a name are in it, so private numbers never leave the inbox:
 
-### Listening for incoming SMS (real time)
+```php
+SmsReader::listSenders(); // [['address' => 'MPESA', 'count' => 212, 'latest' => 1766800000000], ...]
+```
 
-Use the `#[OnNative]` attribute in any Livewire component:
+## Listen for new messages
 
 ```php
 use Atendwa\SmsReader\Events\SmsReceived;
 use Native\Mobile\Attributes\OnNative;
 
-class Dashboard extends Component
+#[OnNative(SmsReceived::class)]
+public function onSmsReceived(string $sender, string $body, int $timestamp, string $id): void
 {
-    #[OnNative(SmsReceived::class)]
-    public function onSmsReceived(
-        string $sender,
-        string $body,
-        int    $timestamp,
-        string $id,
-    ): void {
-        // $sender    — originating address, e.g. "MPESA"
-        // $body      — full SMS text
-        // $timestamp — Unix milliseconds since epoch
-        // $id        — "{sender}_{timestamp}", stable per message
-    }
+    //
 }
 ```
 
-> **Livewire v3 & v4:** The `#[OnNative]` attribute is provided by NativePHP Mobile and works with both Livewire v3 and v4.
+This works while the app runs. For what came in between, read the inbox with `since` when the app opens.
 
----
+Any app can write any name in an SMS, so do not treat a message as proof that something was paid.
 
-## JavaScript Usage
-
-For Vue, React, Inertia, or vanilla JS apps, import directly from the package's JS file:
+## JavaScript
 
 ```js
 import {
-    getMessages,
-    getMessagesForSenders,
-    onSmsReceived,
-    offSmsReceived,
+    getMessages, getMessagesForSenders, hasPermission, listSenders, offSmsReceived, onSmsReceived, requestPermission,
 } from './vendor/atendwa/nativephp-sms-reader/resources/js/smsReader.js';
 ```
 
-TypeScript definitions are included at `resources/js/smsReader.d.ts`.
-
-### Reading inbox messages
-
-```js
-// All MPESA messages from the last 30 days
-const sinceMs = Date.now() - 30 * 24 * 60 * 60 * 1000;
-
-const messages = await getMessages({ sender: 'MPESA', limit: 500, since: sinceMs });
-
-for (const sms of messages) {
-    console.log(sms.sender, sms.body, sms.timestamp);
-}
-```
-
-### Reading from multiple senders
-
-```js
-const messages = await getMessagesForSenders(
-    ['MPESA', 'airtelmoney'],
-    sinceMs,   // null to skip date filter
-    500,       // limitEach
-);
-// Results are merged and sorted by timestamp descending
-```
-
-### Listening for incoming SMS (real time)
-
-```js
-const handler = ({ sender, body, timestamp, id }) => {
-    console.log(`New SMS from ${sender}: ${body}`);
-};
-
-// Register
-onSmsReceived(handler);
-
-// Unregister when the component unmounts
-offSmsReceived(handler);
-```
-
-If you prefer to use NativePHP's own JS event bus directly, the exported constant `SMS_RECEIVED_EVENT` holds the fully-qualified event class name:
-
-```js
-import { SMS_RECEIVED_EVENT } from './vendor/atendwa/nativephp-sms-reader/resources/js/smsReader.js';
-
-window.Native?.on(SMS_RECEIVED_EVENT, handler);
-```
+The functions do the same as those in PHP and return promises. TypeScript definitions are in `smsReader.d.ts`.
 
 ### Vue 3 (Composition API)
 
@@ -270,118 +134,22 @@ onUnmounted(() => {
 </script>
 ```
 
-### React
+## When something fails
 
-```jsx
-import { useEffect, useState } from 'react';
-import { getMessages, onSmsReceived, offSmsReceived } from
-    './vendor/atendwa/nativephp-sms-reader/resources/js/smsReader.js';
+On the phone, failures throw a `RuntimeException`. In JavaScript it is an `Error`.
 
-export default function SmsList() {
-    const [messages, setMessages] = useState([]);
-    const [error, setError] = useState(null);
+| Message has                    | What to do                                                       |
+|--------------------------------|------------------------------------------------------------------|
+| `not found in bridge registry` | Register the plugin and build the app again                      |
+| `[PERMISSION_REQUIRED]`        | Android just asked the user. Try again once they agreed          |
+| `[PERMISSION_DENIED]`          | Call `requestPermission()`                                       |
 
-    useEffect(() => {
-        getMessages({ sender: 'MPESA', limit: 50 })
-            .then(setMessages)
-            .catch((e) => setError(e.message));
+`SmsReader::getRawResponse()` returns the answer of the phone as it is. It holds full messages, so keep it out of your logs.
 
-        const handleIncoming = (sms) =>
-            setMessages((prev) => [sms, ...prev]);
+## Contributing
 
-        onSmsReceived(handleIncoming);
-        return () => offSmsReceived(handleIncoming);
-    }, []);
-
-    if (error) return <p>{error}</p>;
-    return (
-        <ul>
-            {messages.map((sms) => (
-                <li key={sms.id}>{sms.body}</li>
-            ))}
-        </ul>
-    );
-}
-```
-
----
-
-## Permissions
-
-The plugin declares the required permissions automatically via `nativephp.json`. You do not need to add them manually.
-
-| Permission    | Purpose                                              |
-|---------------|------------------------------------------------------|
-| `READ_SMS`    | Query the inbox `ContentProvider`                    |
-| `RECEIVE_SMS` | Listen for incoming messages via `BroadcastReceiver` |
-
-On Android 6.0+ these are **runtime permissions**. The plugin requests them automatically the first time `getMessages()` is called. If the user has not granted them yet, a `RuntimeException` is thrown with the message:
-
-> `SmsReader bridge error [PERMISSION_REQUIRED]: READ_SMS permission has not been granted...`
-
-Show the user a prompt and retry after they grant the permission.
-
----
-
-## Error Handling
-
-`getMessages()` throws a `RuntimeException` in these situations:
-
-| Condition                        | Exception message                                    |
-|----------------------------------|------------------------------------------------------|
-| `nativephp_call` not in registry | `SmsReader.GetMessages not found in bridge registry` |
-| Bridge returned invalid JSON     | `SmsReader bridge returned invalid JSON: ...`        |
-| Permission not granted           | `SmsReader bridge error [PERMISSION_REQUIRED]: ...`  |
-| Permission denied by system      | `SmsReader bridge error [PERMISSION_DENIED]: ...`    |
-| Any other native error           | `SmsReader bridge error [ERROR_CODE]: ...`           |
-
-```php
-use RuntimeException;
-
-try {
-    $messages = SmsReader::getMessages(['sender' => 'MPESA']);
-} catch (RuntimeException $e) {
-    // surface the error to the user
-    $this->error = $e->getMessage();
-}
-```
-
-The JavaScript `getMessages()` function throws an `Error` with the same message format:
-
-```js
-try {
-    const messages = await getMessages({ sender: 'MPESA' });
-} catch (e) {
-    // e.message — "SmsReader bridge error [PERMISSION_REQUIRED]: ..."
-    console.error(e.message);
-}
-```
-
----
-
-## Testing
-
-The package ships with a Pest test suite that covers all three methods and the `SmsReceived` event. Because the bridge only exists inside the NativePHP Android runtime, tests use a thin subclass that overrides two protected hook methods (`isOnDevice()` and `callBridge()`) to simulate on-device behaviour without requiring a real device.
-
-```bash
-# Install dev dependencies inside the package directory
-cd packages/nativephp-sms-reader
-composer install
-
-# Run all tests
-composer test
-```
-
----
-
-## Support
-
-Found a bug or have a question? Open an issue on [GitHub](https://github.com/atendwa/nativephp-sms-reader/issues) or reach out directly:
-
-**Email:** [opensource@tendwa.dev](mailto:opensource@tendwa.dev)
-
----
+`composer quality` runs all checks, `composer test` the tests. The project's book is in `.codebook`.
 
 ## License
 
-MIT — Copyright © 2026 Anthony Tendwa
+MIT. See [LICENSE.md](https://github.com/atendwa/nativephp-sms-reader/blob/develop/LICENSE.md).

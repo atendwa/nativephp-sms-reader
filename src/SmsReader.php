@@ -1,76 +1,89 @@
 <?php
 
+declare(strict_types=1);
+
 namespace Atendwa\SmsReader;
 
-use Illuminate\Support\Facades\Log;
+use ReflectionFunction;
 use RuntimeException;
 
 /**
- * SmsReader — NativePHP Mobile plugin for reading device SMS messages.
- *
- * Usage:
- *   use Atendwa\SmsReader\Facades\SmsReader;
- *
- *   $messages = SmsReader::getMessages(['sender' => 'MPESA', 'limit' => 100]);
- *
- *   // Listen for incoming SMS (in a Livewire component):
- *   #[OnNative(SmsReceived::class)]
- *   public function onSms(string $sender, string $body, int $timestamp, string $id): void {}
- *
- * Bridge response format (from BridgeRouter.kt):
- *   Success: the data map directly, e.g. {"messages": [...]}
- *   Error:   {"status":"error","code":"...","message":"...","data":{}}
+ * @phpstan-type Message array{id: string, sender: string, body: string, timestamp: int}
+ * @phpstan-type Sender array{address: string, count: int, latest: int}
  */
 class SmsReader
 {
     /**
-     * Retrieve SMS messages from the device inbox.
-     *
-     * Only functional inside the NativePHP Android runtime.
-     * Returns an empty array silently when not on-device (web, artisan, iOS).
-     * Throws RuntimeException on bridge errors (permission denied, etc.).
-     *
      * @param  array{sender?: string, limit?: int, since?: int}  $options
-     * @return array<int, array{id: string, sender: string, body: string, timestamp: int}>
      *
-     * @throws RuntimeException when the native bridge returns an error
+     * @return list<Message>
+     *
+     * @throws RuntimeException
      */
     public function getMessages(array $options = []): array
     {
-        if (! $this->isOnDevice()) {
-            return [];
-        }
-
-        $raw = $this->callBridge('SmsReader.GetMessages', json_encode($options));
-
-        Log::debug('SmsReader raw response', ['options' => $options, 'raw' => $raw]);
-
-        if ($raw === null || $raw === false || $raw === '') {
-            throw new RuntimeException('SmsReader.GetMessages not found in bridge registry. Was the plugin registered and the app rebuilt?');
-        }
-
-        $decoded = json_decode($raw, true);
-
-        if (json_last_error() !== JSON_ERROR_NONE) {
-            throw new RuntimeException('SmsReader bridge returned invalid JSON: '.$raw);
-        }
-
-        if (isset($decoded['status']) && $decoded['status'] === 'error') {
-            $code = $decoded['code'] ?? 'UNKNOWN_ERROR';
-            $message = $decoded['message'] ?? 'Unknown bridge error';
-            throw new RuntimeException("SmsReader bridge error [" . $code . "]: " . $message . "}");
-        }
-
-        if (! isset($decoded['messages']) || ! is_array($decoded['messages'])) {
-            throw new RuntimeException('SmsReader bridge returned unexpected structure: '.$raw);
-        }
-
-        return $decoded['messages'];
+        /** @var list<Message> */
+        return $this->rows('SmsReader.GetMessages', 'messages', $options);
     }
 
     /**
-     * Return the raw string response from the bridge without any processing.
-     * Useful for debugging — call from a Livewire action and inspect the output.
+     * @param  array<array-key, string>  $senders
+     *
+     * @return list<Message>
+     *
+     * @throws RuntimeException
+     */
+    public function getMessagesForSenders(array $senders, ?int $sinceMs = null, int $limitEach = 500): array
+    {
+        $messages = [];
+
+        foreach ($senders as $sender) {
+            $options = ['sender' => $sender, 'limit' => $limitEach];
+
+            array_push($messages, ...$this->getMessages($sinceMs === null ? $options : [...$options, 'since' => $sinceMs]));
+        }
+
+        usort($messages, fn (array $a, array $b): int => $b['timestamp'] <=> $a['timestamp']);
+
+        return $messages;
+    }
+
+    /**
+     * @return list<Sender>
+     *
+     * @throws RuntimeException
+     */
+    public function listSenders(): array
+    {
+        /** @var list<Sender> */
+        return $this->rows('SmsReader.ListSenders', 'senders');
+    }
+
+    public function isAvailable(): bool
+    {
+        return $this->isOnDevice();
+    }
+
+    /**
+     * @throws RuntimeException
+     */
+    public function hasPermission(): bool
+    {
+        return $this->isOnDevice() && ($this->ask('SmsReader.HasPermission')['granted'] ?? false) === true;
+    }
+
+    /**
+     * @throws RuntimeException
+     */
+    public function requestPermission(): void
+    {
+        if ($this->isOnDevice()) {
+            $this->ask('SmsReader.RequestPermission');
+        }
+    }
+
+    /**
+     * @param  array<string, mixed>  $options
      */
     public function getRawResponse(array $options = []): ?string
     {
@@ -78,55 +91,75 @@ class SmsReader
             return 'nativephp_call() does not exist — not running inside NativePHP Android runtime.';
         }
 
-        return $this->callBridge('SmsReader.GetMessages', json_encode($options));
+        $response = $this->callBridge('SmsReader.GetMessages', (string) json_encode($options));
+
+        return is_string($response) ? $response : null;
     }
 
-    /**
-     * Retrieve messages from multiple senders in a single call.
-     * Results are merged and sorted by timestamp descending.
-     *
-     * @param  string[]  $senders
-     * @return array<int, array{id: string, sender: string, body: string, timestamp: int}>
-     */
-    public function getMessagesForSenders(
-        array $senders,
-        ?int $sinceMs = null,
-        int $limitEach = 500,
-    ): array {
-        $all = [];
-
-        foreach ($senders as $sender) {
-            $options = ['sender' => $sender, 'limit' => $limitEach];
-
-            if ($sinceMs !== null) {
-                $options['since'] = $sinceMs;
-            }
-
-            foreach ($this->getMessages($options) as $message) {
-                $all[] = $message;
-            }
-        }
-
-        usort($all, fn ($a, $b) => $b['timestamp'] <=> $a['timestamp']);
-
-        return $all;
-    }
-
-    /**
-     * Returns true when running inside the NativePHP Android runtime.
-     * Extracted as a protected method so tests can override it.
-     */
     protected function isOnDevice(): bool
     {
-        return function_exists('nativephp_call');
+        return function_exists('nativephp_call') && (new ReflectionFunction('nativephp_call'))->isInternal();
     }
 
-    /**
-     * Invoke the native bridge function.
-     * Extracted as a protected method so tests can override it.
-     */
     protected function callBridge(string $method, string $payload): mixed
     {
         return nativephp_call($method, $payload);
+    }
+
+    /**
+     * @param  array<string, mixed>  $options
+     *
+     * @return list<mixed>
+     *
+     * @throws RuntimeException
+     */
+    private function rows(string $method, string $key, array $options = []): array
+    {
+        if (! $this->isOnDevice()) {
+            return [];
+        }
+
+        $rows = $this->ask($method, $options)[$key] ?? null;
+
+        throw_if(! is_array($rows), RuntimeException::class, "{$method} returned an unexpected structure, without a list of {$key}.");
+
+        return array_values($rows);
+    }
+
+    /**
+     * @param  array<string, mixed>  $options
+     *
+     * @return array<array-key, mixed>
+     *
+     * @throws RuntimeException
+     */
+    private function ask(string $method, array $options = []): array
+    {
+        $response = $this->callBridge($method, (string) json_encode((object) $options));
+
+        throw_if(
+            ! is_string($response) || $response === '',
+            RuntimeException::class,
+            "{$method} not found in bridge registry. Was the plugin registered and the app rebuilt?",
+        );
+
+        $answer = json_decode($response, associative: true);
+
+        throw_if(! is_array($answer), RuntimeException::class, "{$method} returned invalid JSON.");
+
+        throw_if(($answer['status'] ?? null) === 'error', RuntimeException::class, $this->describe($answer));
+
+        return $answer;
+    }
+
+    /**
+     * @param  array<array-key, mixed>  $error
+     */
+    private function describe(array $error): string
+    {
+        $message = is_string($error['message'] ?? null) ? $error['message'] : 'Unknown bridge error';
+        $code = is_string($error['code'] ?? null) ? $error['code'] : 'UNKNOWN_ERROR';
+
+        return "SmsReader bridge error [{$code}]: {$message}";
     }
 }
