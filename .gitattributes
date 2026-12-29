@@ -19,3 +19,4 @@
 /rector.php export-ignore
 /sloppy.php export-ignore
 /whisky.json export-ignore
+/SECURITY.md export-ignore
